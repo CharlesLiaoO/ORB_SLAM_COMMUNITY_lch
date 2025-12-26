@@ -58,6 +58,8 @@ cv::Mat FrameDrawer::DrawFrame(float imageScale)
     cv::Scalar standardColor(0,255,0);
     cv::Scalar odometryColor(255,0,0);
 
+    cv::Mat dynamicMask;
+
     //Copy variables within scoped mutex
     {
         unique_lock<mutex> lock(mMutex);
@@ -66,6 +68,7 @@ cv::Mat FrameDrawer::DrawFrame(float imageScale)
             mState=Tracking::NO_IMAGES_YET;
 
         mIm.copyTo(im);
+        mDynamicMask.copyTo(dynamicMask);
 
         if(mState==Tracking::NOT_INITIALIZED)
         {
@@ -193,6 +196,26 @@ cv::Mat FrameDrawer::DrawFrame(float imageScale)
                 }
             }
         }
+    }
+
+    // Draw semi-transparent yellow dynamic mask overlay
+    if(!dynamicMask.empty() && dynamicMask.size() == im.size())
+    {
+        // Resize mask if image was scaled
+        cv::Mat scaledMask = dynamicMask;
+        if(imageScale != 1.f)
+        {
+            int imWidth = im.cols;
+            int imHeight = im.rows;
+            cv::resize(dynamicMask, scaledMask, cv::Size(imWidth, imHeight));
+        }
+
+        // Create yellow overlay (BGR: Yellow = (0, 255, 255))
+        cv::Mat yellowOverlay = cv::Mat::zeros(im.size(), im.type());
+        yellowOverlay.setTo(cv::Scalar(0, 255, 255), scaledMask);
+
+        // Blend with alpha = 0.3 (30% opacity)
+        cv::addWeighted(im, 1.0, yellowOverlay, 0.3, 0, im);
     }
 
     cv::Mat imWithInfo;
@@ -387,6 +410,9 @@ void FrameDrawer::Update(Tracking *pTracker)
     mvbVO = vector<bool>(N,false);
     mvbMap = vector<bool>(N,false);
     mbOnlyTracking = pTracker->mbOnlyTracking;
+
+    // Copy dynamic mask from current frame
+    pTracker->mCurrentFrame.mDynamicMask.copyTo(mDynamicMask);
 
     //Variables for the new visualization
     mCurrentFrame = pTracker->mCurrentFrame;

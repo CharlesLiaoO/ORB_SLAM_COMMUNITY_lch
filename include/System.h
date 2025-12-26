@@ -40,6 +40,8 @@
 #include "ImuTypes.h"
 #include "Settings.h"
 
+// Forward declaration
+class YOLOv8TRT;
 
 namespace ORB_SLAM3
 {
@@ -186,6 +188,10 @@ public:
 
     float GetImageScale();
 
+    // YOLO detection
+    void setYoloDetector(YOLOv8TRT* detector);
+    void GenMaskTh(const cv::Mat &im);
+
 #ifdef REGISTER_TIMES
     void InsertRectTime(double& time);
     void InsertResizeTime(double& time);
@@ -248,6 +254,9 @@ private:
 
     // Shutdown flag
     bool mbShutDown;
+
+    // YOLO detection
+    YOLOv8TRT* mpYOLODetector;
 
     // Tracking state
     int mTrackingState;

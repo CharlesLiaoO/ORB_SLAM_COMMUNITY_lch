@@ -24,6 +24,8 @@
 #include <pangolin/pangolin.h>
 #include <iomanip>
 #include <openssl/md5.h>
+#include "yolov8_trt.h"
+#include "Frame.h"
 #include <boost/serialization/base_object.hpp>
 #include <boost/serialization/string.hpp>
 #include <boost/archive/text_iarchive.hpp>
@@ -47,7 +49,8 @@ Verbose::eLevel Verbose::th = Verbose::VERBOSITY_NORMAL;
 System::System(const string &strVocFile, const string &strSettingsFile, const eSensor sensor,
                const bool bUseViewer, const int initFr, const string &strSequence):
     mSensor(sensor), mpViewer(static_cast<Viewer*>(NULL)), mbReset(false), mbResetActiveMap(false),
-    mbActivateLocalizationMode(false), mbDeactivateLocalizationMode(false), mbShutDown(false)
+    mbActivateLocalizationMode(false), mbDeactivateLocalizationMode(false), mbShutDown(false),
+    mpYOLODetector(nullptr)
 {
     // Output welcome message
     cout << endl <<
@@ -263,6 +266,9 @@ Sophus::SE3f System::TrackStereo(const cv::Mat &imLeft, const cv::Mat &imRight, 
         exit(-1);
     }
 
+    std::thread thGenMask(&System::GenMaskTh,this,imLeft);
+    Frame::thGenMask = &thGenMask;
+
     cv::Mat imLeftToFeed, imRightToFeed;
     if(settings_ && settings_->needToRectify()){
         cv::Mat M1l = settings_->M1l();
@@ -347,6 +353,9 @@ Sophus::SE3f System::TrackRGBD(const cv::Mat &im, const cv::Mat &depthmap, const
         exit(-1);
     }
 
+    std::thread thGenMask(&System::GenMaskTh,this,im);
+    Frame::thGenMask = &thGenMask;
+
     cv::Mat imToFeed = im.clone();
     cv::Mat imDepthToFeed = depthmap.clone();
     if(settings_ && settings_->needToResize()){
@@ -424,6 +433,9 @@ Sophus::SE3f System::TrackMonocular(const cv::Mat &im, const double &timestamp, 
         cerr << "ERROR: you called TrackMonocular but input sensor was not set to Monocular nor Monocular-Inertial." << endl;
         exit(-1);
     }
+
+    std::thread thGenMask(&System::GenMaskTh,this,im);
+    Frame::thGenMask = &thGenMask;
 
     cv::Mat imToFeed = im.clone();
     if(settings_ && settings_->needToResize()){
@@ -1557,6 +1569,63 @@ string System::CalculateCheckSum(string filename, int type)
     }
 
     return checksum;
+}
+
+void System::setYoloDetector(YOLOv8TRT* detector)
+{
+    mpYOLODetector = detector;
+}
+
+void System::GenMaskTh(const cv::Mat &im)
+{
+    if(im.empty())
+        return;
+
+    // Initialize mask to all zeros (keep all points by default)
+    Frame::mDynamicMask = cv::Mat::zeros(im.size(), CV_8UC1);
+
+    // If YOLOv8 detector is not initialized, return empty mask
+    if(mpYOLODetector == nullptr)
+    {
+        return;
+    }
+
+    try
+    {
+        // Run YOLOv8 detection
+        std::vector<OutputParams> results;
+        bool success = mpYOLODetector->detect(im, results);
+
+        if(!success)
+        {
+            std::cerr << "YOLOv8 detection failed" << std::endl;
+            return;
+        }
+
+        // Merge masks for person class (class_id = 0 in COCO dataset)
+        std::vector<int> personClassIds = {0};  // 0 = person in COCO
+        cv::Mat personMask = mpYOLODetector->mergeMask(results, personClassIds);
+
+        if(!personMask.empty())
+        {
+            // Copy the person mask to dynamic mask
+            // 255 means dynamic region (will be filtered out)
+            // 0 means static region (will be kept)
+            personMask.copyTo(Frame::mDynamicMask);
+
+            // Optional: Debug info
+            // int dynamicPixels = cv::countNonZero(Frame::mDynamicMask);
+            // if(dynamicPixels > 0)
+            // {
+            //     std::cout << "Frame mask detected with "
+            //               << dynamicPixels << " pixels" << std::endl;
+            // }
+        }
+    }
+    catch(const std::exception& e)
+    {
+        std::cerr << "Exception in GenMaskTh: " << e.what() << std::endl;
+    }
 }
 
 } //namespace ORB_SLAM

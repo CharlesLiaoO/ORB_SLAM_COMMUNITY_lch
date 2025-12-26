@@ -25,6 +25,7 @@
 #include<opencv2/core/core.hpp>
 
 #include<System.h>
+#include "../yolov8_trt/include/yolov8_trt.h"
 
 using namespace std;
 
@@ -32,7 +33,7 @@ void LoadImages(const string &strPathLeft, const string &strPathRight, const str
                 vector<string> &vstrImageLeft, vector<string> &vstrImageRight, vector<double> &vTimeStamps);
 
 int main(int argc, char **argv)
-{  
+{
     if(argc < 5)
     {
         cerr << endl << "Usage: ./stereo_euroc path_to_vocabulary path_to_settings path_to_sequence_folder_1 path_to_times_file_1 (path_to_image_folder_2 path_to_times_file_2 ... path_to_image_folder_N path_to_times_file_N) (trajectory_file_name)" << endl;
@@ -89,6 +90,13 @@ int main(int argc, char **argv)
 
     // Create SLAM system. It initializes all system threads and gets ready to process frames.
     ORB_SLAM3::System SLAM(argv[1],argv[2],ORB_SLAM3::System::STEREO, true);
+
+    // Create and set YOLOv8 detector for person detection and removal
+    YOLOv8TRT* yoloDetector = new YOLOv8TRT(
+        true,  // isSegmentation - use segmentation model
+        "../yolov8_trt/models/yolov8n-seg.onnx"
+    );
+    SLAM.setYoloDetector(yoloDetector);
 
     cv::Mat imLeft, imRight;
     for (seq = 0; seq<num_seq; seq++)
@@ -159,6 +167,22 @@ int main(int argc, char **argv)
     }
     // Stop all threads
     SLAM.Shutdown();
+
+    // Tracking time statistics
+    sort(vTimesTrack.begin(),vTimesTrack.end());
+    float totaltime = 0;
+    for(int ni=0; ni<tot_images; ni++)
+    {
+        totaltime+=vTimesTrack[ni];
+    }
+    cout << "-------" << endl << endl;
+    cout << "median tracking time: " << vTimesTrack[tot_images/2] << endl;
+    cout << "mean tracking time: " << totaltime/tot_images << endl;
+    cout << "total tracking time: " << totaltime << endl;
+    cout << "total images: " << tot_images << endl;
+    cout << "mean FPS: " << tot_images/totaltime << endl;
+    cout << "min FPS: " << 1.0/vTimesTrack[vTimesTrack.size()-1] << endl;
+    cout << "median FPS: " << 1.0/vTimesTrack[tot_images/2] << endl;
 
     // Save camera trajectory
     if (bFileName)

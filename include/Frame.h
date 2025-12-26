@@ -39,6 +39,12 @@
 #include "Eigen/Core"
 #include "sophus/se3.hpp"
 
+// Forward declaration for YOLOv8TRT
+class YOLOv8TRT;
+namespace std {
+class thread;
+}
+
 namespace ORB_SLAM3
 {
 #define FRAME_GRID_ROWS 48
@@ -53,12 +59,16 @@ class ORBextractor;
 class Frame
 {
 public:
+    // for filtering keypoints
+    static std::thread *thGenMask;
+    static cv::Mat mDynamicMask;
+
     Frame();
 
     // Copy constructor.
     Frame(const Frame &frame);
 
-    // Constructor for stereo cameras.
+    // Constructor for stereo cameras
     Frame(const cv::Mat &imLeft, const cv::Mat &imRight, const double &timeStamp, ORBextractor* extractorLeft, ORBextractor* extractorRight, ORBVocabulary* voc, cv::Mat &K, cv::Mat &distCoef, const float &bf, const float &thDepth, GeometricCamera* pCamera,Frame* pPrevF = static_cast<Frame*>(NULL), const IMU::Calib &ImuCalib = IMU::Calib());
 
     // Constructor for RGB-D cameras.
@@ -117,6 +127,13 @@ public:
 
     // Associate a "right" coordinate to a keypoint if there is valid depth in the depthmap.
     void ComputeStereoFromRGBD(const cv::Mat &imDepth);
+
+    // Filter out keypoints on dynamic objects using a mask (works for all camera types)
+    void FilterDynamicKeyPoints(const cv::Mat& dynamicMask);
+
+    // Set YOLO detector for dynamic mask generation
+    static void SetYOLODetector(YOLOv8TRT* detector);
+    static YOLOv8TRT* GetYOLODetector();
 
     // Backprojects a keypoint (if stereo/depth info available) into 3D world coordinates.
     bool UnprojectStereo(const int &i, Eigen::Vector3f &x3D);
@@ -343,6 +360,7 @@ public:
     //Grid for the right image
     std::vector<std::size_t> mGridRight[FRAME_GRID_COLS][FRAME_GRID_ROWS];
 
+    // Constructor for Stereo Fisheye
     Frame(const cv::Mat &imLeft, const cv::Mat &imRight, const double &timeStamp, ORBextractor* extractorLeft, ORBextractor* extractorRight, ORBVocabulary* voc, cv::Mat &K, cv::Mat &distCoef, const float &bf, const float &thDepth, GeometricCamera* pCamera, GeometricCamera* pCamera2, Sophus::SE3f& Tlr,Frame* pPrevF = static_cast<Frame*>(NULL), const IMU::Calib &ImuCalib = IMU::Calib());
 
     //Stereo fisheye

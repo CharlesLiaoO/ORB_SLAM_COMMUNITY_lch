@@ -24,6 +24,7 @@
 #include<opencv2/core/core.hpp>
 
 #include<System.h>
+#include "../../yolov8_trt/include/yolov8_trt.h"
 
 using namespace std;
 
@@ -62,6 +63,18 @@ int main(int argc, char **argv)
     ORB_SLAM3::System SLAM(argv[1],argv[2],ORB_SLAM3::System::RGBD,true);
     float imageScale = SLAM.GetImageScale();
 
+    // Create and set YOLO detector for person detection and removal
+    // YOLO26ORT* yoloDetector = new YOLO26ORT(
+    //     false,  // isSegmentation - use segmentation model
+    //     "../yolo26_onnxRT/models/yolo26n.onnx",
+    //     "CPU"
+    // );  // object detection is just a bit faster(-20ms) than segmentation(120ms)
+    YOLOv8TRT* yoloDetector = new YOLOv8TRT(
+        true,  // isSegmentation - use segmentation model
+        "../yolov8_trt/models/yolov8n-seg.onnx"
+    );
+    SLAM.setYoloDetector(yoloDetector);
+
     // Vector for tracking time statistics
     vector<float> vTimesTrack;
     vTimesTrack.resize(nImages);
@@ -76,6 +89,7 @@ int main(int argc, char **argv)
     {
         // Read image and depthmap from file
         imRGB = cv::imread(string(argv[3])+"/"+vstrImageFilenamesRGB[ni],cv::IMREAD_UNCHANGED); //,cv::IMREAD_UNCHANGED);
+        cv::cvtColor(imRGB, imRGB, cv::COLOR_BGR2RGB);
         imD = cv::imread(string(argv[3])+"/"+vstrImageFilenamesD[ni],cv::IMREAD_UNCHANGED); //,cv::IMREAD_UNCHANGED);
         double tframe = vTimestamps[ni];
 
@@ -114,12 +128,18 @@ int main(int argc, char **argv)
 
         if(ttrack<T)
             usleep((T-ttrack)*1e6);
+
+        // if (ni == 9) {
+        //     usleep(10e6); // For demonstrate the segmentation effect: sleep for 10 seconds after processing the 10th frame
+        // }
     }
 
     // Stop all threads
     SLAM.Shutdown();
 
+
     // Tracking time statistics
+    auto tot_images = nImages;
     sort(vTimesTrack.begin(),vTimesTrack.end());
     float totaltime = 0;
     for(int ni=0; ni<nImages; ni++)
@@ -127,12 +147,17 @@ int main(int argc, char **argv)
         totaltime+=vTimesTrack[ni];
     }
     cout << "-------" << endl << endl;
-    cout << "median tracking time: " << vTimesTrack[nImages/2] << endl;
-    cout << "mean tracking time: " << totaltime/nImages << endl;
+    cout << "median tracking time: " << vTimesTrack[tot_images/2] << endl;
+    cout << "mean tracking time: " << totaltime/tot_images << endl;
+    cout << "total tracking time: " << totaltime << endl;
+    cout << "total images: " << tot_images << endl;
+    cout << "mean FPS: " << tot_images/totaltime << endl;
+    cout << "min FPS: " << 1.0/vTimesTrack[vTimesTrack.size()-1] << endl;
+    cout << "median FPS: " << 1.0/vTimesTrack[tot_images/2] << endl;
 
     // Save camera trajectory
     SLAM.SaveTrajectoryTUM("CameraTrajectory.txt");
-    SLAM.SaveKeyFrameTrajectoryTUM("KeyFrameTrajectory.txt");   
+    SLAM.SaveKeyFrameTrajectoryTUM("KeyFrameTrajectory.txt");
 
     return 0;
 }

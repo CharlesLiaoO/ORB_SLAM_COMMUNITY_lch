@@ -57,7 +57,7 @@ int main(int argc, char **argv)
 
     cout << endl << "-------" << endl;
     cout << "Start processing sequence ..." << endl;
-    cout << "Images in the sequence: " << nImages << endl << endl;   
+    cout << "Images in the sequence: " << nImages << endl << endl;
 
     double t_track = 0.f;
     double t_resize = 0.f;
@@ -120,6 +120,8 @@ int main(int argc, char **argv)
 
         if(ttrack<T)
             usleep((T-ttrack)*1e6);
+
+        std::cout<< "Frame: " << ni << " fps: " << 1.0/ttrack << std::endl;
     }
 
     // Stop all threads
@@ -135,6 +137,22 @@ int main(int argc, char **argv)
     cout << "-------" << endl << endl;
     cout << "median tracking time: " << vTimesTrack[nImages/2] << endl;
     cout << "mean tracking time: " << totaltime/nImages << endl;
+    cout << "total tracking time: " << totaltime << endl;
+    cout << "total images: " << nImages << endl;
+    cout << "mean FPS: " << nImages/totaltime << endl;
+    cout << "min FPS: " << 1.0/vTimesTrack[vTimesTrack.size()-1] << endl;
+    cout << "median FPS: " << 1.0/vTimesTrack[nImages/2] << endl;
+
+    // // Tracking time statistics
+    // sort(vTimesTrack.begin(),vTimesTrack.end());
+    // float totaltime = 0;
+    // for(int ni=0; ni<nImages; ni++)
+    // {
+    //     totaltime+=vTimesTrack[ni];
+    // }
+    // cout << "-------" << endl << endl;
+    // cout << "median tracking time: " << vTimesTrack[nImages/2] << endl;
+    // cout << "mean tracking time: " << totaltime/nImages << endl;
 
     // Save camera trajectory
     SLAM.SaveTrajectoryKITTI("CameraTrajectory.txt");

@@ -69,6 +69,9 @@ protected:
     std::vector<float> mvCurrentDepth;
     float mThDepth;
 
+    // Dynamic mask for visualization
+    cv::Mat mDynamicMask;
+
     Atlas* mpAtlas;
 
     std::mutex mMutex;

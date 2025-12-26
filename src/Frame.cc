@@ -30,8 +30,13 @@
 #include <include/CameraModels/Pinhole.h>
 #include <include/CameraModels/KannalaBrandt8.h>
 
+// Include YOLO detector
+#include "yolov8_trt.h"
+
 namespace ORB_SLAM3
 {
+std::thread *Frame::thGenMask = nullptr;
+cv::Mat Frame::mDynamicMask;
 
 long unsigned int Frame::nNextId=0;
 bool Frame::mbInitialComputations=true;
@@ -41,6 +46,7 @@ float Frame::mfGridElementWidthInv, Frame::mfGridElementHeightInv;
 
 //For stereo fisheye matching
 cv::BFMatcher Frame::BFmatcher = cv::BFMatcher(cv::NORM_HAMMING);
+
 
 Frame::Frame(): mpcpi(NULL), mpImuPreintegrated(NULL), mpPrevFrame(NULL), mpImuPreintegratedFrame(NULL), mpReferenceKF(static_cast<KeyFrame*>(NULL)), mbIsSet(false), mbImuPreintegrated(false), mbHasPose(false), mbHasVelocity(false)
 {
@@ -97,7 +103,7 @@ Frame::Frame(const Frame &frame)
 #endif
 }
 
-
+// Constructor for stereo cameras.
 Frame::Frame(const cv::Mat &imLeft, const cv::Mat &imRight, const double &timeStamp, ORBextractor* extractorLeft, ORBextractor* extractorRight, ORBVocabulary* voc, cv::Mat &K, cv::Mat &distCoef, const float &bf, const float &thDepth, GeometricCamera* pCamera, Frame* pPrevF, const IMU::Calib &ImuCalib)
     :mpcpi(NULL), mpORBvocabulary(voc),mpORBextractorLeft(extractorLeft),mpORBextractorRight(extractorRight), mTimeStamp(timeStamp), mK(K.clone()), mK_(Converter::toMatrix3f(K)), mDistCoef(distCoef.clone()), mbf(bf), mThDepth(thDepth),
      mImuCalib(ImuCalib), mpImuPreintegrated(NULL), mpPrevFrame(pPrevF),mpImuPreintegratedFrame(NULL), mpReferenceKF(static_cast<KeyFrame*>(NULL)), mbIsSet(false), mbImuPreintegrated(false),
@@ -123,6 +129,7 @@ Frame::Frame(const cv::Mat &imLeft, const cv::Mat &imRight, const double &timeSt
     thread threadRight(&Frame::ExtractORB,this,1,imRight,0,0);
     threadLeft.join();
     threadRight.join();
+    thGenMask->join();
 #ifdef REGISTER_TIMES
     std::chrono::steady_clock::time_point time_EndExtORB = std::chrono::steady_clock::now();
 
@@ -144,6 +151,12 @@ Frame::Frame(const cv::Mat &imLeft, const cv::Mat &imRight, const double &timeSt
 
     mTimeStereoMatch = std::chrono::duration_cast<std::chrono::duration<double,std::milli> >(time_EndStereoMatches - time_StartStereoMatches).count();
 #endif
+
+    // Filter dynamic keypoints after stereo matching
+    FilterDynamicKeyPoints(mDynamicMask);
+
+    // Update N after filtering
+    N = mvKeys.size();
 
     mvpMapPoints = vector<MapPoint*>(N,static_cast<MapPoint*>(NULL));
     mvbOutlier = vector<bool>(N,false);
@@ -197,6 +210,7 @@ Frame::Frame(const cv::Mat &imLeft, const cv::Mat &imRight, const double &timeSt
     AssignFeaturesToGrid();
 }
 
+// Constructor for RGB-D cameras.
 Frame::Frame(const cv::Mat &imGray, const cv::Mat &imDepth, const double &timeStamp, ORBextractor* extractor,ORBVocabulary* voc, cv::Mat &K, cv::Mat &distCoef, const float &bf, const float &thDepth, GeometricCamera* pCamera,Frame* pPrevF, const IMU::Calib &ImuCalib)
     :mpcpi(NULL),mpORBvocabulary(voc),mpORBextractorLeft(extractor),mpORBextractorRight(static_cast<ORBextractor*>(NULL)),
      mTimeStamp(timeStamp), mK(K.clone()), mK_(Converter::toMatrix3f(K)),mDistCoef(distCoef.clone()), mbf(bf), mThDepth(thDepth),
@@ -220,6 +234,7 @@ Frame::Frame(const cv::Mat &imGray, const cv::Mat &imDepth, const double &timeSt
     std::chrono::steady_clock::time_point time_StartExtORB = std::chrono::steady_clock::now();
 #endif
     ExtractORB(0,imGray,0,0);
+    thGenMask->join();
 #ifdef REGISTER_TIMES
     std::chrono::steady_clock::time_point time_EndExtORB = std::chrono::steady_clock::now();
 
@@ -231,6 +246,12 @@ Frame::Frame(const cv::Mat &imGray, const cv::Mat &imDepth, const double &timeSt
 
     if(mvKeys.empty())
         return;
+
+    // Filter dynamic keypoints using the generated mask
+    FilterDynamicKeyPoints(mDynamicMask);
+
+    // Update N after filtering
+    N = mvKeys.size();
 
     UndistortKeyPoints();
 
@@ -285,7 +306,7 @@ Frame::Frame(const cv::Mat &imGray, const cv::Mat &imDepth, const double &timeSt
     AssignFeaturesToGrid();
 }
 
-
+// Constructor for Monocular cameras.
 Frame::Frame(const cv::Mat &imGray, const double &timeStamp, ORBextractor* extractor,ORBVocabulary* voc, GeometricCamera* pCamera, cv::Mat &distCoef, const float &bf, const float &thDepth, Frame* pPrevF, const IMU::Calib &ImuCalib)
     :mpcpi(NULL),mpORBvocabulary(voc),mpORBextractorLeft(extractor),mpORBextractorRight(static_cast<ORBextractor*>(NULL)),
      mTimeStamp(timeStamp), mK(static_cast<Pinhole*>(pCamera)->toK()), mK_(static_cast<Pinhole*>(pCamera)->toK_()), mDistCoef(distCoef.clone()), mbf(bf), mThDepth(thDepth),
@@ -309,6 +330,7 @@ Frame::Frame(const cv::Mat &imGray, const double &timeStamp, ORBextractor* extra
     std::chrono::steady_clock::time_point time_StartExtORB = std::chrono::steady_clock::now();
 #endif
     ExtractORB(0,imGray,0,1000);
+    thGenMask->join();
 #ifdef REGISTER_TIMES
     std::chrono::steady_clock::time_point time_EndExtORB = std::chrono::steady_clock::now();
 
@@ -319,6 +341,12 @@ Frame::Frame(const cv::Mat &imGray, const double &timeStamp, ORBextractor* extra
     N = mvKeys.size();
     if(mvKeys.empty())
         return;
+
+    // Filter dynamic keypoints using the generated mask
+    FilterDynamicKeyPoints(mDynamicMask);
+
+    // Update N after filtering
+    N = mvKeys.size();
 
     UndistortKeyPoints();
 
@@ -422,6 +450,57 @@ void Frame::ExtractORB(int flag, const cv::Mat &im, const int x0, const int x1)
         monoLeft = (*mpORBextractorLeft)(im,cv::Mat(),mvKeys,mDescriptors,vLapping);
     else
         monoRight = (*mpORBextractorRight)(im,cv::Mat(),mvKeysRight,mDescriptorsRight,vLapping);
+}
+
+void Frame::FilterDynamicKeyPoints(const cv::Mat& dynamicMask)
+{
+    if(dynamicMask.empty() || mvKeys.empty())
+        return;
+
+    std::vector<cv::KeyPoint> filteredKeys;
+    std::vector<cv::KeyPoint> filteredKeysUn;
+    std::vector<float> filteredDepth;
+    std::vector<float> filteredURight;
+    cv::Mat filteredDesc;
+
+    // Check if we need to filter stereo/depth data
+    bool hasUndistorted = !mvKeysUn.empty() && mvKeysUn.size() == mvKeys.size();
+    bool hasDepth = !mvDepth.empty() && mvDepth.size() == mvKeys.size();
+    bool hasURight = !mvuRight.empty() && mvuRight.size() == mvKeys.size();
+
+    for(size_t i = 0; i < mvKeys.size(); i++)
+    {
+        const cv::KeyPoint& kp = mvKeys[i];
+        int x = cvRound(kp.pt.x);
+        int y = cvRound(kp.pt.y);
+
+        // Check bounds
+        if(x >= 0 && x < dynamicMask.cols && y >= 0 && y < dynamicMask.rows)
+        {
+            // Keep keypoint if mask value is 0 (static region)
+            if(dynamicMask.at<uchar>(y, x) == 0)
+            {
+                filteredKeys.push_back(mvKeys[i]);
+                filteredDesc.push_back(mDescriptors.row(i));
+
+                // Filter associated data if it exists
+                if(hasUndistorted) filteredKeysUn.push_back(mvKeysUn[i]);
+                if(hasDepth) filteredDepth.push_back(mvDepth[i]);
+                if(hasURight) filteredURight.push_back(mvuRight[i]);
+            }
+        }
+    }
+
+    // Update all vectors
+    mvKeys = filteredKeys;
+    mDescriptors = filteredDesc;
+    if(hasUndistorted) mvKeysUn = filteredKeysUn;
+    if(hasDepth) mvDepth = filteredDepth;
+    if(hasURight) mvuRight = filteredURight;
+
+    // Note: Right image keypoints (mvKeysRight) are NOT filtered
+    // They are only needed during stereo matching (before this filtering)
+    // and for visualization purposes
 }
 
 bool Frame::isSet() const {
@@ -1031,6 +1110,7 @@ void Frame::setIntegrated()
     mbImuPreintegrated = true;
 }
 
+// Constructor for Stereo Fisheye
 Frame::Frame(const cv::Mat &imLeft, const cv::Mat &imRight, const double &timeStamp, ORBextractor* extractorLeft, ORBextractor* extractorRight, ORBVocabulary* voc, cv::Mat &K, cv::Mat &distCoef, const float &bf, const float &thDepth, GeometricCamera* pCamera, GeometricCamera* pCamera2, Sophus::SE3f& Tlr,Frame* pPrevF, const IMU::Calib &ImuCalib)
         :mpcpi(NULL), mpORBvocabulary(voc),mpORBextractorLeft(extractorLeft),mpORBextractorRight(extractorRight), mTimeStamp(timeStamp), mK(K.clone()), mK_(Converter::toMatrix3f(K)),  mDistCoef(distCoef.clone()), mbf(bf), mThDepth(thDepth),
          mImuCalib(ImuCalib), mpImuPreintegrated(NULL), mpPrevFrame(pPrevF),mpImuPreintegratedFrame(NULL), mpReferenceKF(static_cast<KeyFrame*>(NULL)), mbImuPreintegrated(false), mpCamera(pCamera), mpCamera2(pCamera2),
@@ -1060,6 +1140,7 @@ Frame::Frame(const cv::Mat &imLeft, const cv::Mat &imRight, const double &timeSt
     thread threadRight(&Frame::ExtractORB,this,1,imRight,static_cast<KannalaBrandt8*>(mpCamera2)->mvLappingArea[0],static_cast<KannalaBrandt8*>(mpCamera2)->mvLappingArea[1]);
     threadLeft.join();
     threadRight.join();
+    thGenMask->join();
 #ifdef REGISTER_TIMES
     std::chrono::steady_clock::time_point time_EndExtORB = std::chrono::steady_clock::now();
 
@@ -1111,6 +1192,12 @@ Frame::Frame(const cv::Mat &imLeft, const cv::Mat &imRight, const double &timeSt
 
     //Put all descriptors in the same matrix
     cv::vconcat(mDescriptors,mDescriptorsRight,mDescriptors);
+
+    // Filter dynamic keypoints after stereo matching
+    FilterDynamicKeyPoints(mDynamicMask);
+
+    // Update N after filtering
+    N = mvKeys.size();
 
     mvpMapPoints = vector<MapPoint*>(N,static_cast<MapPoint*>(nullptr));
     mvbOutlier = vector<bool>(N,false);

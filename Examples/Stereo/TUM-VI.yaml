@@ -7,6 +7,12 @@ File.version: "1.0"
 
 Camera.type: "KannalaBrandt8"
 
+# fix: Camera1.overlappingBegin required parameter does not exist, aborting...
+Camera1.overlappingBegin: 80
+Camera1.overlappingEnd: 430
+Camera2.overlappingBegin: 80
+Camera2.overlappingEnd: 430
+
 # Left Camera calibration and distortion parameters (OpenCV)
 Camera1.fx: 190.97847715128717
 Camera1.fy: 190.9733070521226

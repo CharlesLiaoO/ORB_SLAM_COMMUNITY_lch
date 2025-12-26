@@ -7,6 +7,13 @@
 # Unignore all dirs
 !*/
 
+.vscode
+.cache
+.claude
+yolo*/models
+yolo_test_images/*
+**/dataset_I_downloaded
+
 CMakeLists.txt.user
 CMakeLists_modified.txt
 

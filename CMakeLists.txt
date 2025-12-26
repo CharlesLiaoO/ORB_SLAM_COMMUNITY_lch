@@ -7,8 +7,10 @@ ENDIF()
 
 MESSAGE("Build type: " ${CMAKE_BUILD_TYPE})
 
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS}  -Wall   -O3")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall   -O3")
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall")
+set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE}  -O3")
+set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}  -O3")
 set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} -march=native")
 set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -march=native")
 
@@ -30,7 +32,7 @@ endif()
 
 LIST(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake_modules)
 
-find_package(OpenCV 4.4)
+find_package(OpenCV 4)
    if(NOT OpenCV_FOUND)
       message(FATAL_ERROR "OpenCV > 4.4 not found.")
    endif()
@@ -41,6 +43,35 @@ MESSAGE(${OpenCV_VERSION})
 find_package(Eigen3 3.1.0 REQUIRED)
 find_package(Pangolin REQUIRED)
 find_package(realsense2)
+find_package(fmt REQUIRED)
+
+# CUDA
+find_package(CUDA REQUIRED)
+if(CUDA_FOUND)
+    message(STATUS "CUDA version: ${CUDA_VERSION}")
+    message(STATUS "CUDA include dirs: ${CUDA_INCLUDE_DIRS}")
+    message(STATUS "CUDA libraries: ${CUDA_LIBRARIES}")
+else()
+    message(FATAL_ERROR "CUDA not found!")
+endif()
+
+# TensorRT
+set(TENSORRT_DIR "/usr/local/TensorRT" CACHE PATH "TensorRT installation directory")
+if(NOT EXISTS ${TENSORRT_DIR})
+    # Try common installation paths
+    if(EXISTS "/usr/include/x86_64-linux-gnu")
+        set(TENSORRT_DIR "/usr")
+    elseif(EXISTS "/usr/local/cuda/targets/aarch64-linux/include")
+        set(TENSORRT_DIR "/usr")
+    else()
+        message(FATAL_ERROR "TensorRT not found. Please set TENSORRT_DIR")
+    endif()
+endif()
+message(STATUS "TensorRT dir: ${TENSORRT_DIR}")
+
+# YOLOv8 ONNXRuntime paths
+set(YOLO_DIR "${PROJECT_SOURCE_DIR}/yolov8_trt")
+# set(ONNXRUNTIME_DIR "$ENV{HOME}/Documents/Projects/onnxruntime-1.17.3")
 
 include_directories(
 ${PROJECT_SOURCE_DIR}
@@ -49,9 +80,37 @@ ${PROJECT_SOURCE_DIR}/include/CameraModels
 ${PROJECT_SOURCE_DIR}/Thirdparty/Sophus
 ${EIGEN3_INCLUDE_DIR}
 ${Pangolin_INCLUDE_DIRS}
+${YOLO_DIR}/include
+${CUDA_INCLUDE_DIRS}
+${TENSORRT_DIR}/include
 )
 
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/lib)
+
+link_directories(
+    ${TENSORRT_DIR}/lib
+    ${CUDA_TOOLKIT_ROOT_DIR}/lib64
+)
+
+# --- Build YOLOv8 library
+add_library(yolo_trt SHARED
+${YOLO_DIR}/src/yolov8_trt.cpp
+${YOLO_DIR}/include/yolov8_trt.h
+)
+
+target_include_directories(yolo_trt PUBLIC
+${YOLO_DIR}/include
+# ${ONNXRUNTIME_DIR}/include
+${OpenCV_INCLUDE_DIRS}
+)
+
+target_link_libraries(yolo_trt
+${OpenCV_LIBS}
+    ${CUDA_LIBRARIES}
+    nvinfer
+    nvonnxparser
+)
+# --- Build YOLOv8 library
 
 add_library(${PROJECT_NAME} SHARED
 src/System.cc
@@ -121,8 +180,17 @@ ${EIGEN3_LIBS}
 ${Pangolin_LIBRARIES}
 ${PROJECT_SOURCE_DIR}/Thirdparty/DBoW2/lib/libDBoW2.so
 ${PROJECT_SOURCE_DIR}/Thirdparty/g2o/lib/libg2o.so
+yolo_trt
+# ${ONNXRUNTIME_DIR}/lib/libonnxruntime.so
 -lboost_serialization
 -lcrypto
+fmt::fmt
+)
+
+# RPath settings for TensorRT
+set_target_properties(${PROJECT_NAME} PROPERTIES
+    INSTALL_RPATH "${TENSORRT_DIR}/lib"
+    BUILD_RPATH "${TENSORRT_DIR}/lib"
 )
 
 # If RealSense SDK is found the library is added and its examples compiled
